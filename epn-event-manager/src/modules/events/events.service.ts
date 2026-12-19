@@ -1,14 +1,17 @@
+import {
+  BadRequestException,
+  HttpException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
-import { CreateEventDto } from './dto/create-event.dto';
+import { CreateEventDto, EVENT_ACTIONS } from './dto/create-event.dto';
 import { CreateEventEntity } from '../../database/entities/create-event.entity';
 import { UpdateEventEntity } from '../../database/entities/update-event.entity';
 import { DeleteEventEntity } from '../../database/entities/delete-event.entity';
 import { QueryEventEntity } from '../../database/entities/query-event.entity';
-
-
-// Excepciones HTTP y registro de errores inesperados.
-import {BadRequestException, HttpException, Injectable, InternalServerErrorException, Logger} from '@nestjs/common';
 
 const eventDateColumns = {
   create_events: 'recorded_at',
@@ -18,6 +21,8 @@ const eventDateColumns = {
 } as const;
 
 type EventTable = keyof typeof eventDateColumns;
+
+type EventFilter = { column: 'source' | 'entity'; value: string };
 
 type EventLogRow = {
   id: number;
@@ -41,6 +46,8 @@ type EventCounts = {
 
 @Injectable()
 export class EventsService {
+  private readonly logger = new Logger(EventsService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     @InjectRepository(CreateEventEntity)
@@ -53,129 +60,83 @@ export class EventsService {
     private readonly queryRepo: Repository<QueryEventEntity>,
   ) {}
 
-  private readonly logger = new Logger(EventsService.name);
-    async registerEvent(dto: CreateEventDto): Promise<{ ok: boolean }> {
-      // Intenta procesar y guardar el evento.
-      try {
-          const action = (dto.action ?? '').toUpperCase();
-          const payloadStr = JSON.stringify(dto.payload ?? {});
-          // Adaptativo: fecha en UTC con formato ISO 8601 (no depende de la PC)
-          const nowUtc = new Date().toISOString();
-
-          if (action === 'CREATE') {
-            const ev = this.createRepo.create({
-              source: dto.source,
-              entity: dto.entity,
-              action: dto.action,
-              title: dto.title,
-              description: dto.description,
-              payload: payloadStr,
-              recorded_at: nowUtc,
-            });
-            await this.createRepo.save(ev);
-            return {ok: true};
-          }
-
-          if (action === 'UPDATE') {
-            const ev = this.updateRepo.create({
-              source: dto.source,
-              entity: dto.entity,
-              action: dto.action,
-              title: dto.title,
-              description: dto.description,
-              payload: payloadStr,
-              timestamp: nowUtc,
-            });
-            await this.updateRepo.save(ev);
-            return {ok: true};
-          }
-
-          if (action === 'DELETE') {
-            const evento = this.deleteRepo.create({
-              source: dto.source,
-              entity: dto.entity,
-              action: dto.action,
-              title: dto.title,
-              description: dto.description,
-              payload: payloadStr,
-              createdAt: nowUtc,
-            });
-
-            await this.deleteRepo.save(evento);
-            return {ok: true};
-          }
-
-          if (action === 'QUERY') {
-            const ev = this.queryRepo.create({
-              source: dto.source,
-              entity: dto.entity,
-              action: dto.action,
-              title: dto.title,
-              description: dto.description,
-              payload: payloadStr,
-              event_date: nowUtc,
-            });
-            await this.queryRepo.save(ev);
-            return {ok: true};
-          }
-
-          throw new BadRequestException(
-              'Acción no soportada. Usa CREATE, UPDATE, DELETE o QUERY.',
-          );
-      } catch (error) {
-        // Conserva el estado de errores HTTP y registra los fallos inesperados.
-        if (error instanceof HttpException) {
-          throw error;
-        }
-
-        this.logger.error(
-            'No se pudo registrar el evento',
-            error instanceof Error ? error.stack : String(error),
-        );
-
-        throw new InternalServerErrorException(
-            'No se pudo registrar el evento',
-        );
-      }
+  async registerEvent(dto: CreateEventDto): Promise<{ ok: boolean }> {
+    // El ValidationPipe ya normaliza y valida; esto protege usos sin el pipe.
+    const action = String(dto.action ?? '').toUpperCase();
+    if (!(EVENT_ACTIONS as readonly string[]).includes(action)) {
+      throw new BadRequestException(
+        'Acción no soportada. Usa CREATE, UPDATE, DELETE o QUERY.',
+      );
     }
-  async findAll(): Promise<object[]> {
-    const eventSelects = Object.entries(eventDateColumns).map(
-      ([table, dateColumn]) => `
-        SELECT id, source, entity, action, title, description, payload,
-               "${dateColumn}" AS eventDate, '${table}' AS _table,
-               ${table === 'query_events' ? 'query_term' : 'NULL AS query_term'}
-        FROM "${table}"
-      `,
-    );
+    if (dto.query_term !== undefined && action !== 'QUERY') {
+      throw new BadRequestException(
+        'query_term solo se admite en eventos QUERY.',
+      );
+    }
 
-    const rows = await this.dataSource.query<EventLogRow[]>(`
-      SELECT * FROM (${eventSelects.join(' UNION ALL ')})
-      ORDER BY COALESCE(eventDate, '') GLOB '????-??-??T??:??:??.???Z',
-               eventDate, _table, id
-    `);
+    const base = {
+      source: dto.source,
+      entity: dto.entity,
+      action,
+      title: dto.title,
+      description: dto.description,
+      payload: JSON.stringify(dto.payload ?? {}),
+    };
+    // Adaptativo: fecha en UTC con formato ISO 8601 (no depende de la PC)
+    const nowUtc = new Date().toISOString();
 
-    return rows.map(({ eventDate, query_term, ...event }) => ({
-      ...event,
-      [eventDateColumns[event._table]]: eventDate,
-      ...(event._table === 'query_events' ? { query_term } : {}),
-    }));
+    try {
+      switch (action) {
+        case 'CREATE':
+          await this.createRepo.save(
+            this.createRepo.create({ ...base, recorded_at: nowUtc }),
+          );
+          break;
+        case 'UPDATE':
+          await this.updateRepo.save(
+            this.updateRepo.create({ ...base, timestamp: nowUtc }),
+          );
+          break;
+        case 'DELETE':
+          await this.deleteRepo.save(
+            this.deleteRepo.create({ ...base, createdAt: nowUtc }),
+          );
+          break;
+        case 'QUERY':
+          await this.queryRepo.save(
+            this.queryRepo.create({
+              ...base,
+              query_term: dto.query_term,
+              event_date: nowUtc,
+            }),
+          );
+          break;
+      }
+    } catch (error) {
+      // Conserva el estado de errores HTTP y registra los fallos inesperados.
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      this.logger.error(
+        'No se pudo registrar el evento',
+        error instanceof Error ? error.stack : String(error),
+      );
+      throw new InternalServerErrorException('No se pudo registrar el evento');
+    }
+
+    return { ok: true };
   }
 
-  async findBySource(source: string): Promise<object[]> {
-    const creates = await this.createRepo.findBy({ source });
-    const updates = await this.updateRepo.findBy({ source });
-    const deletes = await this.deleteRepo.findBy({ source });
-    const queries = await this.queryRepo.findBy({ source });
-    return [...creates, ...updates, ...deletes, ...queries];
+  findAll(): Promise<object[]> {
+    return this.listEvents();
   }
 
-  async findByEntity(entity: string): Promise<object[]> {
-    // TypeORM aplica parámetros al filtrar por entity
-    const creates = await this.createRepo.findBy({ entity });
-    const updates = await this.updateRepo.findBy({ entity });
-    const deletes = await this.deleteRepo.findBy({ entity });
-    const queries = await this.queryRepo.findBy({ entity });
-    return [...creates, ...updates, ...deletes, ...queries];
+  findBySource(source: string): Promise<object[]> {
+    return this.listEvents({ column: 'source', value: source });
+  }
+
+  findByEntity(entity: string): Promise<object[]> {
+    return this.listEvents({ column: 'entity', value: entity });
   }
 
   async getStats(): Promise<EventCounts & { total: number }> {
@@ -191,5 +152,37 @@ export class EventsService {
       ...counts,
       total: counts.create + counts.update + counts.delete + counts.query,
     };
+  }
+
+  // Une las cuatro tablas en una sola consulta ordenada por fecha UTC.
+  // El filtro usa parámetros (?) y la columna sale de una lista fija.
+  private async listEvents(filter?: EventFilter): Promise<object[]> {
+    const tables = Object.entries(eventDateColumns) as [EventTable, string][];
+    const where = filter ? `WHERE "${filter.column}" = ?` : '';
+
+    const eventSelects = tables.map(
+      ([table, dateColumn]) => `
+        SELECT id, source, entity, action, title, description, payload,
+               "${dateColumn}" AS eventDate, '${table}' AS _table,
+               ${table === 'query_events' ? 'query_term' : 'NULL AS query_term'}
+        FROM "${table}" ${where}
+      `,
+    );
+    const params = filter ? tables.map(() => filter.value) : [];
+
+    const rows = await this.dataSource.query<EventLogRow[]>(
+      `
+      SELECT * FROM (${eventSelects.join(' UNION ALL ')})
+      ORDER BY COALESCE(eventDate, '') GLOB '????-??-??T??:??:??.???Z',
+               eventDate, _table, id
+    `,
+      params,
+    );
+
+    return rows.map(({ eventDate, query_term, ...event }) => ({
+      ...event,
+      [eventDateColumns[event._table]]: eventDate,
+      ...(event._table === 'query_events' ? { query_term } : {}),
+    }));
   }
 }

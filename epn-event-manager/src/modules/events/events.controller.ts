@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
 import { EventsService } from './events.service';
 import { CreateEventDto } from './dto/create-event.dto';
+import { EntityParamDto, SourceParamDto } from './dto/event-filter.params';
 
 @Controller('events')
 export class EventsController {
@@ -17,12 +18,12 @@ export class EventsController {
   }
 
   @Get('source/:source')
-  findBySource(@Param('source') source: string) {
+  findBySource(@Param() { source }: SourceParamDto) {
     return this.eventsService.findBySource(source);
   }
 
   @Get('entity/:entity')
-  findByEntity(@Param('entity') entity: string) {
+  findByEntity(@Param() { entity }: EntityParamDto) {
     return this.eventsService.findByEntity(entity);
   }
 }

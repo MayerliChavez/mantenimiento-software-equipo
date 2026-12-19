@@ -1,3 +1,5 @@
 node_modules/
 dist/
 .vscode/
+# Base de datos local (se crea sola al iniciar la API)
+db/*.sqlite

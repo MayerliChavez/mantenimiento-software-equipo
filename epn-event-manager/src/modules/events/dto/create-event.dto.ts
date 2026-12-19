@@ -1,6 +1,4 @@
-// Normaliza la acción antes de validarla.
-import { Transform} from 'class-transformer';
-// Incluye reglas de tipo, valores permitidos y longitud.
+import { Transform } from 'class-transformer';
 import {
   IsIn,
   IsNotEmpty,
@@ -8,10 +6,21 @@ import {
   IsOptional,
   IsString,
   MaxLength,
-  ValidatorConstraint,
   Validate,
+  ValidatorConstraint,
   ValidatorConstraintInterface,
 } from 'class-validator';
+
+export const EVENT_ACTIONS = ['CREATE', 'UPDATE', 'DELETE', 'QUERY'] as const;
+export type EventAction = (typeof EVENT_ACTIONS)[number];
+
+// Recorta espacios antes de validar los campos de texto.
+const trim = ({ value }: { value: unknown }): unknown =>
+  typeof value === 'string' ? value.trim() : value;
+
+// Normaliza la acción para aceptar minúsculas sin ampliar las acciones permitidas.
+const trimUpper = ({ value }: { value: unknown }): unknown =>
+  typeof value === 'string' ? value.trim().toUpperCase() : value;
 
 // Limita a 10 KB el JSON serializado del payload.
 @ValidatorConstraint({ name: 'maxJsonBytes', async: false })
@@ -23,8 +32,7 @@ class MaxJsonBytesConstraint implements ValidatorConstraintInterface {
       // Cuenta el tamaño real del JSON en bytes UTF-8.
       const json = JSON.stringify(value);
       return (
-          typeof json === 'string' &&
-          Buffer.byteLength(json, 'utf8') <= 10 * 1024
+        typeof json === 'string' && Buffer.byteLength(json, 'utf8') <= 10 * 1024
       );
     } catch {
       // Si no se puede serializar, el payload no es válido.
@@ -39,41 +47,30 @@ class MaxJsonBytesConstraint implements ValidatorConstraintInterface {
 
 // Valida los datos del evento antes de que lleguen al servicio.
 export class CreateEventDto {
-  // Recorta espacios antes de validar los campos de texto.
-  @Transform(({ value }) =>
-      typeof value === 'string' ? value.trim() : value,
-  )
+  @Transform(trim)
   @IsString()
   @IsNotEmpty()
   @MaxLength(150)
   source: string;
 
-  @Transform(({ value }) =>
-      typeof value === 'string' ? value.trim() : value,
-  )
+  @Transform(trim)
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)
   entity: string;
 
-  // Normaliza la acción para aceptar minúsculas sin ampliar las acciones permitidas.
-  @Transform(({ value }) =>
-    typeof value === 'string' ? value.trim().toUpperCase() : value,)
+  @Transform(trimUpper)
   @IsString()
-  @IsIn(['CREATE', 'UPDATE', 'DELETE', 'QUERY'])
-  action: string;
+  @IsIn(EVENT_ACTIONS)
+  action: EventAction;
 
-  @Transform(({ value }) =>
-      typeof value === 'string' ? value.trim() : value,
-  )
+  @Transform(trim)
   @IsString()
   @IsNotEmpty()
   @MaxLength(200)
   title: string;
 
-  @Transform(({ value }) =>
-      typeof value === 'string' ? value.trim() : value,
-  )
+  @Transform(trim)
   @IsString()
   @IsNotEmpty()
   @MaxLength(500)
@@ -84,4 +81,12 @@ export class CreateEventDto {
   @IsObject()
   @Validate(MaxJsonBytesConstraint)
   payload?: Record<string, unknown>;
+
+  // Término buscado; solo se admite en eventos QUERY (columna query_term).
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  query_term?: string;
 }

@@ -23,7 +23,7 @@ export class QueryEventEntity {
   @Column({ type: 'text', nullable: true })
   payload: string;
 
-  // Inconsistencia intencional: columna extra sin correspondencia en el DTO
+  // Término buscado; se recibe en el campo opcional query_term del DTO.
   @Column({ nullable: true })
   query_term: string;
 

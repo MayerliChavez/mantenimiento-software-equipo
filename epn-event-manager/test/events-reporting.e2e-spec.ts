@@ -1,32 +1,15 @@
 import { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import { TypeOrmModule } from '@nestjs/typeorm';
 import supertest from 'supertest';
 import { DataSource } from 'typeorm';
-import { EventsModule } from '../src/modules/events/events.module';
-import { StatsModule } from '../src/modules/stats/stats.module';
+import { createTestApp, TestServer } from './create-test-app';
 
 describe('Event reporting (e2e)', () => {
   let app: INestApplication;
-  let server: Parameters<typeof supertest>[0];
+  let server: TestServer;
 
   beforeEach(async () => {
-    const module = await Test.createTestingModule({
-      imports: [
-        TypeOrmModule.forRoot({
-          type: 'better-sqlite3',
-          database: ':memory:',
-          autoLoadEntities: true,
-          synchronize: true,
-        }),
-        EventsModule,
-        StatsModule,
-      ],
-    }).compile();
-
-    app = module.createNestApplication();
-    await app.init();
-    server = app.getHttpServer() as typeof server;
+    app = await createTestApp();
+    server = app.getHttpServer() as TestServer;
   });
 
   afterEach(async () => {
@@ -62,7 +45,7 @@ describe('Event reporting (e2e)', () => {
         expect.objectContaining({
           action: 'DELETE',
           description: 'Event description',
-          createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
+          createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/) as string,
         }),
       ]),
     );

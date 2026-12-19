@@ -23,7 +23,7 @@ export class UpdateEventEntity {
   @Column({ type: 'text', nullable: true })
   payload: string;
 
-  // Inconsistencia intencional: timestamp guardado como texto local, no UTC
+  // Fecha del evento en UTC (ISO 8601).
   @Column({ nullable: true })
   timestamp: string;
 }
